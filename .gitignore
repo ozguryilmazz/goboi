@@ -1,0 +1,21 @@
+# Dart / Flutter
+.dart_tool/
+build/
+*.iml
+.idea/
+pubspec_overrides.yaml
+
+# Worker
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars
+
+# Gizli dosyalar
+*.jks
+*.keystore
+key.properties
+service-account*.json
+google-services.json
+
+# CI çıktıları
+dist/

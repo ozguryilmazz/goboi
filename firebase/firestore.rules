@@ -1,0 +1,109 @@
+rules_version = '2';
+
+// TASLAK — veri modeli kodlamada netleştikçe sıkılaştırılacak.
+//
+// Yapı: families/{fid} altında her şey. Üyeler families/{fid}/members/{uid}
+// belgesinde rolleriyle (admin | viewer | child) ve bildirim anahtarlarıyla
+// (fcmTokens) durur. Spark planında sunucu olmadığı için elmas ve alım
+// güvenliği bu kurallarla sağlanır.
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function memberPath(fid) { return /databases/$(db)/documents/families/$(fid)/members/$(request.auth.uid); }
+    function isMember(fid) { return signedIn() && exists(memberPath(fid)); }
+    function role(fid) { return get(memberPath(fid)).data.role; }
+    function isAdmin(fid) { return isMember(fid) && role(fid) == 'admin'; }
+    function isChild(fid) { return isMember(fid) && role(fid) == 'child'; }
+    function walletPath(fid) { return /databases/$(db)/documents/families/$(fid)/wallet/main; }
+
+    // Eşleştirme kodu → aile. Kodu bilen, giriş yapmış herkes okuyabilir.
+    match /pairingCodes/{code} {
+      allow get: if signedIn();
+      allow create, update, delete: if isAdmin(request.resource.data.familyId)
+                                    || (resource != null && isAdmin(resource.data.familyId));
+    }
+
+    match /families/{fid} {
+      allow read: if isMember(fid);
+      allow write: if isAdmin(fid);
+
+      match /members/{uid} {
+        allow read: if isMember(fid);
+        // Çocuk, geçerli bir eşleştirme koduyla kendini "child" olarak ekler.
+        allow create: if isAdmin(fid)
+          || (signedIn() && request.auth.uid == uid
+              && request.resource.data.role == 'child'
+              && get(/databases/$(db)/documents/pairingCodes/$(request.resource.data.pairingCode)).data.familyId == fid);
+        // Herkes kendi bildirim anahtarlarını günceller; rolünü değiştiremez.
+        allow update: if isAdmin(fid)
+          || (request.auth.uid == uid && request.resource.data.role == resource.data.role);
+        allow delete: if isAdmin(fid);
+      }
+
+      match /categories/{id} {
+        allow read: if isMember(fid);
+        allow write: if isAdmin(fid);
+      }
+
+      // Çocuk ve izleyici yalnızca yayın zamanı gelmiş setleri görür.
+      match /sets/{sid} {
+        allow read: if isAdmin(fid)
+          || (isMember(fid) && resource.data.status != 'draft' && resource.data.publishAt <= request.time);
+        allow write: if isAdmin(fid);
+
+        match /questions/{qid} {
+          allow read: if isAdmin(fid)
+            || (isMember(fid)
+                && get(/databases/$(db)/documents/families/$(fid)/sets/$(sid)).data.status != 'draft'
+                && get(/databases/$(db)/documents/families/$(fid)/sets/$(sid)).data.publishAt <= request.time);
+          allow write: if isAdmin(fid);
+        }
+      }
+
+      match /images/{id} {
+        allow read: if isMember(fid);
+        allow write: if isAdmin(fid);
+      }
+
+      match /marketItems/{id} {
+        allow read: if isMember(fid);
+        allow write: if isAdmin(fid);
+      }
+
+      // Bitmiş bir cevap bir daha değiştirilemez.
+      match /answers/{qid} {
+        allow read: if isMember(fid);
+        allow create: if isChild(fid);
+        allow update: if isChild(fid) && resource.data.finished != true;
+      }
+
+      // TODO: Elmasın yalnızca kazanılan cevap ya da alım kadar değişmesini zorla.
+      match /wallet/main {
+        allow read: if isMember(fid);
+        allow write: if isChild(fid) && request.resource.data.elmas >= 0;
+      }
+
+      // Alım: aynı işlemde cüzdandan tam ürün fiyatı düşülmeli, bakiye eksiye inmemeli.
+      match /purchases/{pid} {
+        allow read: if isMember(fid);
+        allow create: if isChild(fid)
+          && request.resource.data.price
+               == get(/databases/$(db)/documents/families/$(fid)/marketItems/$(request.resource.data.itemId)).data.price
+          && getAfter(walletPath(fid)).data.elmas
+               == get(walletPath(fid)).data.elmas - request.resource.data.price
+          && getAfter(walletPath(fid)).data.elmas >= 0;
+      }
+
+      match /ledger/{id} {
+        allow read: if isMember(fid);
+        allow create: if isChild(fid) || isAdmin(fid);
+      }
+
+      match /notifications/{id} {
+        allow read: if isMember(fid);
+        allow create: if isAdmin(fid);
+      }
+    }
+  }
+}

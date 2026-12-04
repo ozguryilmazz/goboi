@@ -1,0 +1,13 @@
+name = "goboi-bildirim"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "goboi-ef981"
+
+# Gizli anahtar koda yazılmaz:
+#   npx wrangler secret put SERVICE_ACCOUNT_JSON
+#
+# TODO: Zamanlanmış set yayınları için cron tetikleyicisi eklenecek:
+# [triggers]
+# crons = ["*/15 * * * *"]
